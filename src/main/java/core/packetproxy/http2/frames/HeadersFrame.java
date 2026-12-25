@@ -41,6 +41,7 @@ public class HeadersFrame extends Frame {
 	public static byte FLAG_PADDED = 0x08;
 	public static byte FLAG_PRIORITY = 0x20;
 	public static byte FLAG_EXTRA = 0x40; /* internal use only */
+	private static final String INTERNAL_HEADER_PREFIX = "X-PacketProxy";
 
 	private String method;
 	private String path;
@@ -144,7 +145,7 @@ public class HeadersFrame extends Frame {
 			} else if (!withContentLength && field.getName().equals("content-length")) {
 
 				// ignore
-			} else if (!field.getName().startsWith("X-PacketProxy")) {
+			} else if (!isInternalHeader(field.getName())) {
 
 				mutableFields.add(field.getName(), field.getValue());
 			}
@@ -205,6 +206,10 @@ public class HeadersFrame extends Frame {
 		}
 
 		saveOrigPayload(headersPayload);
+	}
+
+	private static boolean isInternalHeader(String name) {
+		return name.regionMatches(true, 0, INTERNAL_HEADER_PREFIX, 0, INTERNAL_HEADER_PREFIX.length());
 	}
 
 	private void decodeToHttp(HpackDecoder decoder) throws Exception {

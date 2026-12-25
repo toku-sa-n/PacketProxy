@@ -18,8 +18,14 @@ package packetproxy.http2.frames;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import org.apache.commons.codec.binary.Hex;
+import org.eclipse.jetty.http.HttpField;
+import org.eclipse.jetty.http.HttpFields;
+import org.eclipse.jetty.http.HttpURI;
+import org.eclipse.jetty.http.HttpVersion;
 import org.eclipse.jetty.http.MetaData;
 import org.eclipse.jetty.http2.hpack.HpackDecoder;
 import org.eclipse.jetty.http2.hpack.HpackEncoder;
@@ -130,5 +136,43 @@ public class HeadersFrameTest {
 
 		assertEquals(body.getBytes().length, meta.getContentLength());
 		assertEquals(String.valueOf(body.getBytes().length), meta.getFields().get("content-length"));
+	}
+
+	@Test
+	public void encodeFromHttpDropsLowercaseInternalHeaders() throws Exception {
+		HpackEncoder clientEncoder = new HpackEncoder(4096, 4096);
+		HttpFields.Mutable clientFields = HttpFields.build();
+		clientFields.add("content-type", "application/grpc");
+		clientFields.add("x-packetproxy-skip-clientsideencode", "true");
+		clientFields.add("x-custom", "1");
+		MetaData.Request clientMeta = new MetaData.Request("POST", HttpURI.build().uri("https://example.com/resource"),
+				HttpVersion.HTTP_2, clientFields);
+		ByteBuffer headerBlock = ByteBuffer.allocate(4096);
+		clientEncoder.encode(headerBlock, clientMeta);
+		headerBlock.flip();
+
+		int length = headerBlock.remaining();
+		ByteBuffer frameData = ByteBuffer.allocate(9 + length);
+		frameData.put((byte) ((length >>> 16) & 0xff));
+		frameData.put((byte) ((length >>> 8) & 0xff));
+		frameData.put((byte) (length & 0xff));
+		frameData.put((byte) 0x01);
+		frameData.put((byte) 0x04);
+		frameData.putInt(1);
+		frameData.put(headerBlock);
+
+		HeadersFrame received = new HeadersFrame(frameData.array(), decoder);
+		HeadersFrame sent = new HeadersFrame(Http.create(received.getHttp()));
+		byte[] encoded = sent.toByteArrayWithoutExtra(encoder, false, false);
+
+		int sentLength = ((encoded[0] & 0xff) << 16) | ((encoded[1] & 0xff) << 8) | (encoded[2] & 0xff);
+		byte[] payload = Arrays.copyOfRange(encoded, 9, 9 + sentLength);
+		MetaData forwarded = new HpackDecoder(4096, 4096).decode(ByteBuffer.wrap(payload));
+
+		List<String> forwardedFields = new ArrayList<>();
+		for (HttpField field : forwarded.getFields()) {
+			forwardedFields.add(field.getName() + ": " + field.getValue());
+		}
+		assertEquals(List.of("content-type: application/grpc", "x-custom: 1"), forwardedFields);
 	}
 }
